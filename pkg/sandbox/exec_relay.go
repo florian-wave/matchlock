@@ -59,16 +59,18 @@ type relayAllowListRequest struct {
 }
 
 type relayAllowListResult struct {
-	AllowedHosts []string `json:"allowed_hosts,omitempty"`
-	Added        []string `json:"added,omitempty"`
-	Removed      []string `json:"removed,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	AllowedHosts      []string `json:"allowed_hosts,omitempty"`
+	Added             []string `json:"added,omitempty"`
+	Removed           []string `json:"removed,omitempty"`
+	AllowlistEnforced bool     `json:"allowlist_enforced"`
+	Error             string   `json:"error,omitempty"`
 }
 
 type AllowListUpdateResult struct {
-	AllowedHosts []string
-	Added        []string
-	Removed      []string
+	AllowedHosts      []string
+	Added             []string
+	Removed           []string
+	AllowlistEnforced bool
 }
 
 type relayExecResult struct {
@@ -416,7 +418,8 @@ func (r *ExecRelay) handleAllowListMutation(conn net.Conn, data []byte, add bool
 	}
 
 	result := &relayAllowListResult{
-		AllowedHosts: allowedHosts,
+		AllowedHosts:      allowedHosts,
+		AllowlistEnforced: r.sb.AllowlistEnforced(),
 	}
 	if add {
 		result.Added = changed
@@ -772,8 +775,9 @@ func allowListUpdateViaRelay(ctx context.Context, socketPath string, msgType uin
 	}
 
 	return &AllowListUpdateResult{
-		AllowedHosts: result.AllowedHosts,
-		Added:        result.Added,
-		Removed:      result.Removed,
+		AllowedHosts:      result.AllowedHosts,
+		Added:             result.Added,
+		Removed:           result.Removed,
+		AllowlistEnforced: result.AllowlistEnforced,
 	}, nil
 }

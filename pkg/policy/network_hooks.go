@@ -81,8 +81,8 @@ func compileNetworkRules(cfg *api.NetworkInterceptionConfig) []compiledNetworkRu
 			cr.callbackTimeout = time.Duration(rule.TimeoutMS) * time.Millisecond
 		}
 
-		for _, host := range rule.Hosts {
-			host = strings.TrimSpace(host)
+		for _, rawHost := range rule.Hosts {
+			host := NormalizeHost(rawHost)
 			if host != "" {
 				cr.hosts = append(cr.hosts, host)
 			}
@@ -324,9 +324,10 @@ func normalizeCallbackResponseMutation(in *api.NetworkHookResponseMutation) *api
 
 func (r compiledNetworkRule) matches(req *http.Request, host string) bool {
 	if len(r.hosts) > 0 {
+		normalizedHost := NormalizeHost(host)
 		matched := false
 		for _, pattern := range r.hosts {
-			if matchGlob(pattern, host) {
+			if matchGlob(pattern, normalizedHost) {
 				matched = true
 				break
 			}

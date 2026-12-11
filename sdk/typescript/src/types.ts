@@ -124,6 +124,7 @@ export interface CreateOptions {
   addHosts?: HostIPMapping[];
   blockPrivateIPs?: boolean;
   blockPrivateIPsSet?: boolean;
+  defaultDeny?: boolean;
   noNetwork?: boolean;
   forceInterception?: boolean;
   networkInterception?: NetworkInterceptionConfig;

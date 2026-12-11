@@ -84,6 +84,11 @@ describe("Sandbox builder", () => {
     expect(opts.noNetwork).toBe(true);
   });
 
+  it("supports default-deny option", () => {
+    const opts = new Sandbox("img").withDefaultDeny().options();
+    expect(opts.defaultDeny).toBe(true);
+  });
+
   it("builds network interception options", () => {
     const opts = new Sandbox("img")
       .withNetworkInterception({

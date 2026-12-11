@@ -23,6 +23,7 @@ export function validateCreateOptions(options: CreateOptions): void {
     options.noNetwork &&
     ((options.allowedHosts?.length ?? 0) > 0 ||
       (options.secrets?.length ?? 0) > 0 ||
+      options.defaultDeny === true ||
       options.forceInterception === true ||
       options.networkInterception !== undefined)
   ) {
@@ -115,6 +116,7 @@ function buildCreateNetworkParams(
   const hasHostname = (opts.hostname?.length ?? 0) > 0;
   const hasMTU = (opts.networkMtu ?? 0) > 0;
   const hasNoNetwork = opts.noNetwork === true;
+  const hasDefaultDeny = opts.defaultDeny === true;
   const hasForceInterception = opts.forceInterception === true;
   const hasNetworkInterception = wireInterception !== undefined;
 
@@ -128,6 +130,7 @@ function buildCreateNetworkParams(
     hasHostname ||
     hasMTU ||
     hasNoNetwork ||
+    hasDefaultDeny ||
     blockPrivate.hasOverride ||
     hasForceInterception ||
     hasNetworkInterception;
@@ -159,6 +162,9 @@ function buildCreateNetworkParams(
     allowed_hosts: opts.allowedHosts ?? [],
     block_private_ips: blockPrivate.hasOverride ? blockPrivate.value : true,
   };
+  if (hasDefaultDeny) {
+    network.default_deny = true;
+  }
   if (hasForceInterception || hasNetworkInterception) {
     network.intercept = true;
   }

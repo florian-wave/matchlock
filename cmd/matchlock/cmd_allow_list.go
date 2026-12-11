@@ -63,7 +63,7 @@ func runAllowListAdd(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Printf("Added to %s: %s\n", vmID, strings.Join(result.Added, ","))
 	}
-	fmt.Printf("Current allow-list: %s\n", formatAllowList(result.AllowedHosts))
+	fmt.Printf("Current allow-list: %s\n", formatAllowList(result.AllowedHosts, result.AllowlistEnforced))
 	return nil
 }
 
@@ -92,7 +92,7 @@ func runAllowListDelete(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Printf("Removed from %s: %s\n", vmID, strings.Join(result.Removed, ","))
 	}
-	fmt.Printf("Current allow-list: %s\n", formatAllowList(result.AllowedHosts))
+	fmt.Printf("Current allow-list: %s\n", formatAllowList(result.AllowedHosts, result.AllowlistEnforced))
 	return nil
 }
 
@@ -137,8 +137,11 @@ func resolveAllowListExecSocket(vmID string) (string, error) {
 	return execSocketPath, nil
 }
 
-func formatAllowList(hosts []string) string {
+func formatAllowList(hosts []string, enforced bool) string {
 	if len(hosts) == 0 {
+		if enforced {
+			return "(empty: all hosts denied)"
+		}
 		return "(empty: all hosts allowed)"
 	}
 	return strings.Join(hosts, ",")

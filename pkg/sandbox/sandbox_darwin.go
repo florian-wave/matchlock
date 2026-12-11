@@ -137,7 +137,7 @@ func New(ctx context.Context, config *api.Config, opts *Options) (sb *Sandbox, r
 	}()
 
 	// Determine if we need network interception (calculated before VM creation)
-	needsInterception := !noNetwork && config.Network != nil && (config.Network.Intercept || config.Network.Interception != nil || len(config.Network.AllowedHosts) > 0 || len(config.Network.Secrets) > 0)
+	needsInterception := !noNetwork && config.Network != nil && (config.Network.Intercept || config.Network.DefaultDeny || config.Network.Interception != nil || config.Network.HasEffectiveAllowedHosts() || len(config.Network.Secrets) > 0)
 
 	// Create CAPool early so we can inject the cert into rootfs before the VM sees the disk
 	var caPool *sandboxnet.CAPool
@@ -346,6 +346,10 @@ func (s *Sandbox) AllowedHosts(ctx context.Context) ([]string, error) {
 		return nil, errx.With(ErrAllowListUnavailable, ": sandbox was started without network interception")
 	}
 	return s.policy.AllowedHosts(), nil
+}
+
+func (s *Sandbox) AllowlistEnforced() bool {
+	return s.policy != nil && s.policy.HasAllowedHosts()
 }
 
 func (s *Sandbox) Start(ctx context.Context) error {

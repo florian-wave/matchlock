@@ -168,6 +168,14 @@ func TestBuilderNoNetwork(t *testing.T) {
 	require.True(t, opts.NoNetwork)
 }
 
+func TestBuilderDefaultDeny(t *testing.T) {
+	opts := New("alpine:latest").
+		WithDefaultDeny().
+		Options()
+
+	require.True(t, opts.DefaultDeny)
+}
+
 func TestBuilderNetworkInterception(t *testing.T) {
 	opts := New("alpine:latest").
 		WithNetworkInterception().

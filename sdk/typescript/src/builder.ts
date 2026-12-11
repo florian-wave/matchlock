@@ -185,6 +185,11 @@ export class Sandbox {
     return this;
   }
 
+  withDefaultDeny(): Sandbox {
+    this.opts.defaultDeny = true;
+    return this;
+  }
+
   withPortForward(localPort: number, remotePort: number): Sandbox {
     this.opts.portForwards = this.opts.portForwards ?? [];
     this.opts.portForwards.push({ localPort, remotePort });

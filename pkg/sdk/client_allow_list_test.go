@@ -53,7 +53,7 @@ func TestAllowListDelete(t *testing.T) {
 		case "allow_list_delete":
 			return response{
 				JSONRPC: "2.0",
-				Result:  []byte(`{"removed":["api.openai.com"],"allowed_hosts":["api.anthropic.com"]}`),
+				Result:  []byte(`{"removed":["api.openai.com"],"allowed_hosts":[],"allowlist_enforced":true}`),
 				ID:      &req.ID,
 			}
 		default:
@@ -73,7 +73,8 @@ func TestAllowListDelete(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, update)
 	assert.Equal(t, []string{"api.openai.com"}, update.Removed)
-	assert.Equal(t, []string{"api.anthropic.com"}, update.AllowedHosts)
+	assert.Empty(t, update.AllowedHosts)
+	assert.True(t, update.AllowlistEnforced)
 }
 
 func TestAllowListAddRequiresHosts(t *testing.T) {

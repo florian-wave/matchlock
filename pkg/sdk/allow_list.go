@@ -9,9 +9,10 @@ import (
 )
 
 type AllowListUpdate struct {
-	Added        []string
-	Removed      []string
-	AllowedHosts []string
+	Added             []string
+	Removed           []string
+	AllowedHosts      []string
+	AllowlistEnforced bool
 }
 
 func (c *Client) AllowListAdd(ctx context.Context, hosts ...string) (*AllowListUpdate, error) {
@@ -29,15 +30,17 @@ func (c *Client) AllowListAdd(ctx context.Context, hosts ...string) (*AllowListU
 	}
 
 	var parsed struct {
-		Added        []string `json:"added"`
-		AllowedHosts []string `json:"allowed_hosts"`
+		Added             []string `json:"added"`
+		AllowedHosts      []string `json:"allowed_hosts"`
+		AllowlistEnforced bool     `json:"allowlist_enforced"`
 	}
 	if err := json.Unmarshal(result, &parsed); err != nil {
 		return nil, errx.Wrap(ErrParseAllowList, err)
 	}
 	return &AllowListUpdate{
-		Added:        parsed.Added,
-		AllowedHosts: parsed.AllowedHosts,
+		Added:             parsed.Added,
+		AllowedHosts:      parsed.AllowedHosts,
+		AllowlistEnforced: parsed.AllowlistEnforced,
 	}, nil
 }
 
@@ -56,15 +59,17 @@ func (c *Client) AllowListDelete(ctx context.Context, hosts ...string) (*AllowLi
 	}
 
 	var parsed struct {
-		Removed      []string `json:"removed"`
-		AllowedHosts []string `json:"allowed_hosts"`
+		Removed           []string `json:"removed"`
+		AllowedHosts      []string `json:"allowed_hosts"`
+		AllowlistEnforced bool     `json:"allowlist_enforced"`
 	}
 	if err := json.Unmarshal(result, &parsed); err != nil {
 		return nil, errx.Wrap(ErrParseAllowList, err)
 	}
 	return &AllowListUpdate{
-		Removed:      parsed.Removed,
-		AllowedHosts: parsed.AllowedHosts,
+		Removed:           parsed.Removed,
+		AllowedHosts:      parsed.AllowedHosts,
+		AllowlistEnforced: parsed.AllowlistEnforced,
 	}, nil
 }
 

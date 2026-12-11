@@ -13,6 +13,7 @@ It powers:
 Interception is enabled when policy requires it, or when forced:
 
 - allow-list is configured (`--allow-host`, `.AllowHost(...)`)
+- default-deny is enabled (`--default-deny`, `.WithDefaultDeny()`)
 - secrets are configured (`--secret`, `.AddSecret(...)`)
 - hook rules are configured (`.WithNetworkInterception(&cfg)`)
 - interception is forced (`--network-intercept`, `.WithNetworkInterception()` with no args)
@@ -59,8 +60,9 @@ _ = removed
 
 Behavior:
 
-- add/delete input is normalized (comma-splitting, trim, de-dup)
-- empty allow-list means "allow all hosts"
+- add/delete input is normalized (comma-splitting, trim, lowercase, de-dup)
+- starting with `--default-deny` (`.WithDefaultDeny()`) denies all outbound hosts until explicitly added
+- once an allow-list is enforced, deleting the last remaining host stays fail-closed (`(empty: all hosts denied)`) rather than reverting to allow-all
 - for CLI usage, a running VM with an available exec relay socket is required (`--rm=false` is the practical mode)
 
 ## Rule Model

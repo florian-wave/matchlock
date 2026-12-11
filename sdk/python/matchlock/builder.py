@@ -97,6 +97,10 @@ class Sandbox:
         self._opts.no_network = True
         return self
 
+    def with_default_deny(self) -> Sandbox:
+        self._opts.default_deny = True
+        return self
+
     def with_port_forward(self, local_port: int, remote_port: int) -> Sandbox:
         self._opts.port_forwards.append(
             PortForward(local_port=local_port, remote_port=remote_port)

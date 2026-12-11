@@ -18,3 +18,9 @@ func TestParseAllowListHostsRejectsEmpty(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "expected one or more hosts")
 }
+
+func TestFormatAllowList(t *testing.T) {
+	assert.Equal(t, "(empty: all hosts allowed)", formatAllowList(nil, false))
+	assert.Equal(t, "(empty: all hosts denied)", formatAllowList(nil, true))
+	assert.Equal(t, "api.openai.com,api.anthropic.com", formatAllowList([]string{"api.openai.com", "api.anthropic.com"}, true))
+}
