@@ -3,7 +3,9 @@
 package net
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +28,7 @@ type TransparentProxy struct {
 	httpsListener       net.Listener
 	passthroughListener net.Listener
 	interceptor         *HTTPInterceptor
+	dialer              *safeDialer
 	policy              *policy.Engine
 	events              chan api.Event
 
@@ -82,11 +85,13 @@ func NewTransparentProxy(cfg *ProxyConfig) (*TransparentProxy, error) {
 		actualPassthroughPort = passthroughLn.Addr().(*net.TCPAddr).Port
 	}
 
+	interceptor := NewHTTPInterceptor(cfg.Policy, cfg.Events, cfg.CAPool)
 	tp := &TransparentProxy{
 		httpListener:        httpLn,
 		httpsListener:       httpsLn,
 		passthroughListener: passthroughLn,
-		interceptor:         NewHTTPInterceptor(cfg.Policy, cfg.Events, cfg.CAPool),
+		interceptor:         interceptor,
+		dialer:              interceptor.dialer,
 		policy:              cfg.Policy,
 		events:              cfg.Events,
 		httpPort:            actualHTTPPort,
@@ -152,6 +157,16 @@ func (tp *TransparentProxy) handleHTTPS(conn net.Conn, dstIP string, dstPort int
 	tp.interceptor.HandleHTTPS(conn, dstIP, dstPort)
 }
 
+func (tp *TransparentProxy) getDialer() *safeDialer {
+	if tp.dialer != nil {
+		return tp.dialer
+	}
+	if tp.interceptor != nil && tp.interceptor.dialer != nil {
+		return tp.interceptor.dialer
+	}
+	return newSafeDialer()
+}
+
 func (tp *TransparentProxy) handlePassthrough(conn net.Conn, dstIP string, dstPort int) {
 	defer conn.Close()
 
@@ -161,8 +176,13 @@ func (tp *TransparentProxy) handlePassthrough(conn net.Conn, dstIP string, dstPo
 		return
 	}
 
-	realConn, err := net.DialTimeout("tcp", host, 30*time.Second)
+	dialCtx, cancel := context.WithTimeout(context.Background(), defaultDialTimeout)
+	realConn, err := tp.getDialer().dialTCP(dialCtx, tp.policy, dstIP, dstPort)
+	cancel()
 	if err != nil {
+		if errors.Is(err, ErrBlockedIP) {
+			tp.emitBlockedEvent(host, err.Error())
+		}
 		return
 	}
 	defer realConn.Close()
@@ -189,7 +209,8 @@ func (tp *TransparentProxy) emitBlockedEvent(host, reason string) {
 	}
 	select {
 	case tp.events <- api.Event{
-		Type: "network",
+		Type:      "network",
+		Timestamp: time.Now().Unix(),
 		Network: &api.NetworkEvent{
 			Host:        host,
 			Blocked:     true,
@@ -213,6 +234,9 @@ func (tp *TransparentProxy) Close() error {
 	tp.httpsListener.Close()
 	if tp.passthroughListener != nil {
 		tp.passthroughListener.Close()
+	}
+	if tp.interceptor != nil {
+		tp.interceptor.Close()
 	}
 	tp.wg.Wait()
 

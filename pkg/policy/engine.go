@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 
@@ -13,11 +14,13 @@ import (
 )
 
 type Engine struct {
-	mu           sync.RWMutex
-	config       *api.NetworkConfig
-	placeholders map[string]string
-	networkRules []compiledNetworkRule
-	networkHook  networkHookInvoker
+	mu              sync.RWMutex
+	blockPrivateIPs bool
+	allowedHosts    []string
+	secrets         map[string]api.Secret
+	placeholders    map[string]string
+	networkRules    []compiledNetworkRule
+	networkHook     networkHookInvoker
 }
 
 func NewEngine(config *api.NetworkConfig) *Engine {
@@ -25,26 +28,52 @@ func NewEngine(config *api.NetworkConfig) *Engine {
 		config = &api.NetworkConfig{}
 	}
 
-	e := &Engine{
-		config:       config,
-		placeholders: make(map[string]string),
-		networkRules: compileNetworkRules(config.Interception),
-		networkHook:  newNetworkHookInvoker(config),
-	}
-
+	secrets := make(map[string]api.Secret, len(config.Secrets))
+	placeholders := make(map[string]string, len(config.Secrets))
 	for name, secret := range config.Secrets {
-		if secret.Placeholder == "" {
-			placeholder := generatePlaceholder()
-			config.Secrets[name] = api.Secret{
-				Value:       secret.Value,
-				Placeholder: placeholder,
-				Hosts:       secret.Hosts,
-			}
+		placeholder := secret.Placeholder
+		if placeholder == "" {
+			placeholder = generatePlaceholder()
 		}
-		e.placeholders[name] = config.Secrets[name].Placeholder
+		secrets[name] = api.Secret{
+			Value:       secret.Value,
+			Placeholder: placeholder,
+			Hosts:       normalizeHostList(secret.Hosts),
+		}
+		placeholders[name] = placeholder
 	}
 
-	return e
+	return &Engine{
+		blockPrivateIPs: config.BlockPrivateIPs,
+		allowedHosts:    normalizeHostList(config.AllowedHosts),
+		secrets:         secrets,
+		placeholders:    placeholders,
+		networkRules:    compileNetworkRules(config.Interception),
+		networkHook:     newNetworkHookInvoker(config),
+	}
+}
+
+func normalizeHostList(hosts []string) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	normalized := make([]string, 0, len(hosts))
+	seen := make(map[string]struct{}, len(hosts))
+	for _, raw := range hosts {
+		host := NormalizeHost(raw)
+		if host == "" {
+			continue
+		}
+		if _, ok := seen[host]; ok {
+			continue
+		}
+		seen[host] = struct{}{}
+		normalized = append(normalized, host)
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
 }
 
 // SetNetworkHookInvoker overrides the SDK-local network hook invoker.
@@ -71,7 +100,7 @@ func (e *Engine) GetPlaceholders() map[string]string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	result := make(map[string]string)
+	result := make(map[string]string, len(e.placeholders))
 	for k, v := range e.placeholders {
 		result[k] = v
 	}
@@ -82,31 +111,30 @@ func (e *Engine) AddAllowedHosts(hosts ...string) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if e.config == nil {
-		e.config = &api.NetworkConfig{}
-	}
-
-	existing := make(map[string]struct{}, len(e.config.AllowedHosts))
-	for _, host := range e.config.AllowedHosts {
-		host = strings.TrimSpace(host)
-		if host == "" {
-			continue
-		}
+	existing := make(map[string]struct{}, len(e.allowedHosts))
+	for _, host := range e.allowedHosts {
 		existing[host] = struct{}{}
 	}
 
+	next := make([]string, len(e.allowedHosts), len(e.allowedHosts)+len(hosts))
+	copy(next, e.allowedHosts)
+
 	added := make([]string, 0, len(hosts))
-	for _, host := range hosts {
-		host = strings.TrimSpace(host)
+	for _, raw := range hosts {
+		host := NormalizeHost(raw)
 		if host == "" {
 			continue
 		}
 		if _, ok := existing[host]; ok {
 			continue
 		}
-		e.config.AllowedHosts = append(e.config.AllowedHosts, host)
+		next = append(next, host)
 		existing[host] = struct{}{}
 		added = append(added, host)
+	}
+
+	if len(added) > 0 {
+		e.allowedHosts = next
 	}
 
 	return added
@@ -116,13 +144,13 @@ func (e *Engine) RemoveAllowedHosts(hosts ...string) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if e.config == nil || len(e.config.AllowedHosts) == 0 {
+	if len(e.allowedHosts) == 0 {
 		return nil
 	}
 
 	toRemove := make(map[string]struct{}, len(hosts))
-	for _, host := range hosts {
-		host = strings.TrimSpace(host)
+	for _, raw := range hosts {
+		host := NormalizeHost(raw)
 		if host == "" {
 			continue
 		}
@@ -132,14 +160,10 @@ func (e *Engine) RemoveAllowedHosts(hosts ...string) []string {
 		return nil
 	}
 
-	next := make([]string, 0, len(e.config.AllowedHosts))
+	next := make([]string, 0, len(e.allowedHosts))
 	removed := make([]string, 0, len(toRemove))
 	removedSet := make(map[string]struct{}, len(toRemove))
-	for _, host := range e.config.AllowedHosts {
-		host = strings.TrimSpace(host)
-		if host == "" {
-			continue
-		}
+	for _, host := range e.allowedHosts {
 		if _, ok := toRemove[host]; ok {
 			if _, seen := removedSet[host]; !seen {
 				removed = append(removed, host)
@@ -149,7 +173,11 @@ func (e *Engine) RemoveAllowedHosts(hosts ...string) []string {
 		}
 		next = append(next, host)
 	}
-	e.config.AllowedHosts = next
+	if len(next) == 0 {
+		e.allowedHosts = nil
+	} else {
+		e.allowedHosts = next
+	}
 	return removed
 }
 
@@ -157,38 +185,43 @@ func (e *Engine) AllowedHosts() []string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	if e.config == nil || len(e.config.AllowedHosts) == 0 {
+	if len(e.allowedHosts) == 0 {
 		return nil
 	}
-	hosts := make([]string, 0, len(e.config.AllowedHosts))
-	for _, host := range e.config.AllowedHosts {
-		host = strings.TrimSpace(host)
-		if host == "" {
-			continue
-		}
-		hosts = append(hosts, host)
-	}
-	return hosts
+	out := make([]string, len(e.allowedHosts))
+	copy(out, e.allowedHosts)
+	return out
 }
 
+func (e *Engine) BlockPrivateIPs() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.blockPrivateIPs
+}
+
+// IsHostAllowed evaluates whether host is permitted by policy without performing
+// any host-side DNS lookup. Literal IP targets are validated against private and
+// bogon prefixes immediately; domain names are resolved and IP-validated once at
+// dial time by safeDialer after passing allowlist matching.
 func (e *Engine) IsHostAllowed(host string) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	host = strings.Split(host, ":")[0]
-
-	if e.config.BlockPrivateIPs {
-		if isPrivateIP(host) {
-			return false
-		}
+	if e.blockPrivateIPs && isPrivateIP(host) {
+		return false
 	}
 
-	if len(e.config.AllowedHosts) == 0 {
+	normalized := NormalizeHost(host)
+	if normalized == "" {
+		return false
+	}
+
+	if len(e.allowedHosts) == 0 {
 		return true
 	}
 
-	for _, pattern := range e.config.AllowedHosts {
-		if matchGlob(pattern, host) {
+	for _, pattern := range e.allowedHosts {
+		if matchAllowPattern(pattern, normalized) {
 			return true
 		}
 	}
@@ -200,14 +233,14 @@ func (e *Engine) OnRequest(req *http.Request, host string) (*http.Request, error
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	host = strings.Split(host, ":")[0]
+	normalized := NormalizeHost(host)
 
-	if err := e.applyBeforeNetworkRules(req, host); err != nil {
+	if err := e.applyBeforeNetworkRules(req, normalized); err != nil {
 		return nil, err
 	}
 
-	for name, secret := range e.config.Secrets {
-		if !e.isSecretAllowedForHost(name, host) {
+	for name, secret := range e.secrets {
+		if !e.isSecretAllowedForHost(name, normalized) {
 			if e.requestContainsPlaceholder(req, secret.Placeholder) {
 				return nil, api.ErrSecretLeak
 			}
@@ -223,12 +256,12 @@ func (e *Engine) OnResponse(resp *http.Response, req *http.Request, host string)
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	host = strings.Split(host, ":")[0]
-	return e.applyAfterNetworkRules(resp, req, host)
+	normalized := NormalizeHost(host)
+	return e.applyAfterNetworkRules(resp, req, normalized)
 }
 
-func (e *Engine) isSecretAllowedForHost(secretName, host string) bool {
-	secret, ok := e.config.Secrets[secretName]
+func (e *Engine) isSecretAllowedForHost(secretName, normalizedHost string) bool {
+	secret, ok := e.secrets[secretName]
 	if !ok {
 		return false
 	}
@@ -238,7 +271,7 @@ func (e *Engine) isSecretAllowedForHost(secretName, host string) bool {
 	}
 
 	for _, pattern := range secret.Hosts {
-		if matchGlob(pattern, host) {
+		if matchAllowPattern(pattern, normalizedHost) {
 			return true
 		}
 	}
@@ -289,7 +322,6 @@ func (e *Engine) replaceInRequest(req *http.Request, placeholder, value string) 
 			req.URL.RawQuery = strings.ReplaceAll(req.URL.RawQuery, placeholder, value)
 		}
 	}
-
 }
 
 func basicValueContainsPlaceholder(value, placeholder string) bool {
@@ -327,6 +359,25 @@ func decodeBasicAuthHeader(value string) (string, bool) {
 		return "", false
 	}
 	return string(decoded), true
+}
+
+func isLiteralIP(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
+}
+
+// matchAllowPattern matches a normalized allowlist or secret host pattern
+// against a normalized target host. Wildcard patterns match domain names only;
+// raw IP literals must be allowlisted explicitly.
+func matchAllowPattern(pattern, normalizedHost string) bool {
+	normalizedPattern := NormalizeHost(pattern)
+	if normalizedPattern == "" || normalizedHost == "" {
+		return false
+	}
+	if isLiteralIP(normalizedHost) && strings.Contains(normalizedPattern, "*") {
+		return false
+	}
+	return matchGlob(normalizedPattern, normalizedHost)
 }
 
 func matchGlob(pattern, str string) bool {
@@ -391,33 +442,90 @@ func matchWildcard(pattern, str string) bool {
 	return true
 }
 
-func isPrivateIP(host string) bool {
-	ip := net.ParseIP(host)
-	if ip == nil {
-		ips, err := net.LookupIP(host)
-		if err != nil || len(ips) == 0 {
-			return false
-		}
-		ip = ips[0]
-	}
+var blockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this" network (RFC 1122)
+	netip.MustParsePrefix("10.0.0.0/8"),      // RFC 1918 private
+	netip.MustParsePrefix("100.64.0.0/10"),   // RFC 6598 CGNAT (incl. Alibaba IMDS 100.100.100.200)
+	netip.MustParsePrefix("127.0.0.0/8"),     // IPv4 loopback
+	netip.MustParsePrefix("169.254.0.0/16"),  // IPv4 link-local (incl. AWS/GCP/Azure/Scaleway IMDS)
+	netip.MustParsePrefix("172.16.0.0/12"),   // RFC 1918 private
+	netip.MustParsePrefix("192.0.0.0/24"),    // RFC 6890 IETF protocol assignments / DS-Lite
+	netip.MustParsePrefix("192.0.2.0/24"),    // RFC 5737 TEST-NET-1
+	netip.MustParsePrefix("192.168.0.0/16"),  // RFC 1918 private
+	netip.MustParsePrefix("198.18.0.0/15"),   // RFC 2544 benchmarking / VPN FakeIP
+	netip.MustParsePrefix("198.51.100.0/24"), // RFC 5737 TEST-NET-2
+	netip.MustParsePrefix("203.0.113.0/24"),  // RFC 5737 TEST-NET-3
+	netip.MustParsePrefix("224.0.0.0/4"),     // IPv4 multicast
+	netip.MustParsePrefix("240.0.0.0/4"),     // IPv4 reserved / broadcast
+	netip.MustParsePrefix("::/128"),          // IPv6 unspecified
+	netip.MustParsePrefix("::1/128"),         // IPv6 loopback
+	netip.MustParsePrefix("::/96"),           // Deprecated IPv4-compatible IPv6
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // SIIT IPv4-translated IPv6
+	netip.MustParsePrefix("64:ff9b::/96"),    // RFC 6052 Well-Known NAT64
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // RFC 8215 Local-Use NAT64
+	netip.MustParsePrefix("100::/64"),        // RFC 6666 Discard-Only
+	netip.MustParsePrefix("2001::/32"),       // RFC 4380 Teredo
+	netip.MustParsePrefix("2001:2::/48"),     // RFC 5180 Benchmarking
+	netip.MustParsePrefix("2001:db8::/32"),   // RFC 3849 Documentation
+	netip.MustParsePrefix("2002::/16"),       // RFC 3056 6to4
+	netip.MustParsePrefix("fc00::/7"),        // RFC 4193 IPv6 ULA (incl. fd00:ec2::254, fd00:42::42)
+	netip.MustParsePrefix("fe80::/10"),       // IPv6 link-local
+	netip.MustParsePrefix("ff00::/8"),        // IPv6 multicast
+}
 
-	privateRanges := []string{
-		"10.0.0.0/8",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"127.0.0.0/8",
-		"169.254.0.0/16",
-		"::1/128",
-		"fc00::/7",
-		"fe80::/10",
+// IsBlockedIP reports whether addr belongs to a private, loopback, link-local,
+// CGNAT, NAT64/transition, multicast, unspecified, special-use, or cloud-metadata
+// range, or carries an IPv6 scope zone identifier. IPv4-mapped IPv6 addresses
+// (e.g. ::ffff:169.254.169.254) are unmapped before matching.
+func IsBlockedIP(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
 	}
-
-	for _, cidr := range privateRanges {
-		_, network, _ := net.ParseCIDR(cidr)
-		if network.Contains(ip) {
+	unmapped := addr.Unmap().WithZone("")
+	if !unmapped.IsGlobalUnicast() {
+		return true
+	}
+	for _, prefix := range blockedPrefixes {
+		if prefix.Contains(unmapped) {
 			return true
 		}
 	}
-
 	return false
+}
+
+// StripHostPort trims surrounding whitespace and removes an optional port and IPv6 brackets.
+func StripHostPort(host string) string {
+	trimmed := strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		return h
+	}
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		return trimmed[1 : len(trimmed)-1]
+	}
+	return trimmed
+}
+
+// NormalizeHost canonicalizes a hostname, IP literal, or host glob pattern by
+// stripping whitespace, optional port/brackets, trailing FQDN dots, and lowercasing.
+func NormalizeHost(host string) string {
+	cleaned := strings.TrimRight(StripHostPort(host), ".")
+	if cleaned == "" {
+		return ""
+	}
+	if addr, err := netip.ParseAddr(cleaned); err == nil {
+		if addr.Zone() != "" {
+			return addr.Unmap().WithZone(addr.Zone()).String()
+		}
+		return addr.Unmap().String()
+	}
+	return strings.ToLower(cleaned)
+}
+
+func isPrivateIP(host string) bool {
+	cleaned := strings.TrimRight(StripHostPort(host), ".")
+	addr, err := netip.ParseAddr(cleaned)
+	if err != nil {
+		return false
+	}
+	return IsBlockedIP(addr)
 }

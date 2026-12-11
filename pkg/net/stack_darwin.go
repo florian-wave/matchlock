@@ -4,10 +4,12 @@ package net
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -351,12 +353,6 @@ func (ns *NetworkStack) handleTCPConnection(r *tcp.ForwarderRequest) {
 	case 443:
 		go ns.interceptor.HandleHTTPS(guestConn, dstIP, int(dstPort))
 	default:
-		host := fmt.Sprintf("%s:%d", dstIP, dstPort)
-		if !ns.policy.IsHostAllowed(host) {
-			ns.emitBlockedEvent(host, "host not in allowlist")
-			guestConn.Close()
-			return
-		}
 		go ns.handlePassthrough(guestConn, dstIP, int(dstPort))
 	}
 }
@@ -364,13 +360,19 @@ func (ns *NetworkStack) handleTCPConnection(r *tcp.ForwarderRequest) {
 func (ns *NetworkStack) handlePassthrough(guestConn net.Conn, dstIP string, dstPort int) {
 	defer guestConn.Close()
 
+	hostPort := net.JoinHostPort(dstIP, strconv.Itoa(dstPort))
 	if !ns.policy.IsHostAllowed(dstIP) {
-		ns.emitBlockedEvent(net.JoinHostPort(dstIP, fmt.Sprintf("%d", dstPort)), "host not in allowlist")
+		ns.emitBlockedEvent(hostPort, "host not in allowlist")
 		return
 	}
 
-	realConn, err := net.Dial("tcp", net.JoinHostPort(dstIP, fmt.Sprintf("%d", dstPort)))
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), defaultDialTimeout)
+	realConn, err := ns.interceptor.dialer.dialTCP(dialCtx, ns.policy, dstIP, dstPort)
+	dialCancel()
 	if err != nil {
+		if errors.Is(err, ErrBlockedIP) {
+			ns.emitBlockedEvent(hostPort, err.Error())
+		}
 		return
 	}
 	defer realConn.Close()
@@ -489,7 +491,8 @@ func (ns *NetworkStack) emitBlockedEvent(host, reason string) {
 	if ns.events != nil {
 		select {
 		case ns.events <- api.Event{
-			Type: "network",
+			Type:      "network",
+			Timestamp: time.Now().Unix(),
 			Network: &api.NetworkEvent{
 				Host:        host,
 				Blocked:     true,
@@ -510,6 +513,9 @@ func (ns *NetworkStack) Close() error {
 	}
 	ns.closed = true
 
+	if ns.interceptor != nil {
+		ns.interceptor.Close()
+	}
 	ns.linkEP.Close()
 	ns.stack.Close()
 	return nil

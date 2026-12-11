@@ -402,15 +402,57 @@ func TestIsPrivateIP(t *testing.T) {
 		host    string
 		private bool
 	}{
+		{"0.0.0.0", true},
+		{"0.1.2.3", true},
 		{"192.168.1.1", true},
 		{"10.0.0.1", true},
+		{"100.64.0.1", true},
+		{"100.100.100.200", true},
 		{"172.16.0.1", true},
 		{"172.31.255.255", true},
 		{"127.0.0.1", true},
 		{"169.254.1.1", true},
+		{"169.254.169.254", true},
+		{"224.0.0.1", true},
+		{"240.0.0.1", true},
+		{"::", true},
+		{"::1", true},
+		{"[::1]:443", true},
+		{"fd00:ec2::254", true},
+		{"fd00:42::42", true},
+		{"fe80::1", true},
+		{"::ffff:127.0.0.1", true},
+		{"::ffff:169.254.169.254", true},
+		{"::ffff:100.100.100.200", true},
+		// IPv6 zone identifiers must always be blocked (never bypass netip.Prefix.Contains)
+		{"::1%lo0", true},
+		{"[::1%lo0]:80", true},
+		{"fe80::1%en0", true},
+		{"[fd00:ec2::254%ens5]:80", true},
+		{"[2606:4700:4700::1111%en0]:443", true},
+		// NAT64, 6to4, Teredo, SIIT, IPv4-compatible, benchmarking, special-use
+		{"64:ff9b::a9fe:a9fe", true},
+		{"64:ff9b::0a00:0001", true},
+		{"64:ff9b:1::a9fe:a9fe", true},
+		{"::169.254.169.254", true},
+		{"::ffff:0:169.254.169.254", true},
+		{"2002:a9fe:a9fe::1", true},
+		{"2001:0000:4136:e378:8000:63bf:3fff:fdd2", true},
+		{"100::1", true},
+		{"2001:2::1", true},
+		{"2001:db8::1", true},
+		{"192.0.0.1", true},
+		{"192.0.2.1", true},
+		{"198.18.0.1", true},
+		{"198.19.255.254", true},
+		{"198.51.100.1", true},
+		{"203.0.113.1", true},
+		{"127.0.0.1.", true},
 		{"8.8.8.8", false},
 		{"1.1.1.1", false},
 		{"172.32.0.1", false},
+		{"100.128.0.1", false},
+		{"2606:4700:4700::1111", false},
 	}
 
 	for _, tt := range tests {
@@ -418,4 +460,41 @@ func TestIsPrivateIP(t *testing.T) {
 			assert.Equal(t, tt.private, isPrivateIP(tt.host))
 		})
 	}
+}
+
+func TestEngine_HostNormalizationAndWildcardLiteralIPRejection(t *testing.T) {
+	cfg := &api.NetworkConfig{
+		AllowedHosts:    []string{" *.GoogleAPIs.com. ", " api.openai.com "},
+		BlockPrivateIPs: true,
+	}
+	origSlice := append([]string(nil), cfg.AllowedHosts...)
+	engine := NewEngine(cfg)
+
+	// Case-insensitive and trailing-dot matching
+	assert.True(t, engine.IsHostAllowed("STORAGE.googleapis.com"))
+	assert.True(t, engine.IsHostAllowed("storage.googleapis.com."))
+	assert.True(t, engine.IsHostAllowed("API.OPENAI.COM:443"))
+	assert.False(t, engine.IsHostAllowed(""))
+	assert.False(t, engine.IsHostAllowed("."))
+
+	// Wildcard "*" must not permit raw IP literals unless the IP itself is allowlisted.
+	wildcardEngine := NewEngine(&api.NetworkConfig{
+		AllowedHosts:    []string{"*"},
+		BlockPrivateIPs: false,
+	})
+	assert.True(t, wildcardEngine.IsHostAllowed("anything.example.com"))
+	assert.False(t, wildcardEngine.IsHostAllowed("1.1.1.1"))
+	assert.False(t, wildcardEngine.IsHostAllowed("[2606:4700:4700::1111]:443"))
+
+	explicitIPEngine := NewEngine(&api.NetworkConfig{
+		AllowedHosts:    []string{"1.1.1.1", "2606:4700:4700::1111"},
+		BlockPrivateIPs: true,
+	})
+	assert.True(t, explicitIPEngine.IsHostAllowed("1.1.1.1"))
+	assert.True(t, explicitIPEngine.IsHostAllowed("[::ffff:1.1.1.1]:443"))
+	assert.True(t, explicitIPEngine.IsHostAllowed("[2606:4700:4700:0::1111]:443"))
+
+	// Mutating runtime allowlist must not mutate caller's config slice.
+	engine.AddAllowedHosts("example.org")
+	assert.Equal(t, origSlice, cfg.AllowedHosts)
 }

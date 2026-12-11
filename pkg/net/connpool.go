@@ -26,13 +26,17 @@ type pooledConn struct {
 // connections. It saves a TCP handshake (~1 RTT) on repeated requests to
 // the same host.
 type upstreamConnPool struct {
-	mu    sync.Mutex
-	conns map[string][]*pooledConn
+	mu        sync.Mutex
+	conns     map[string][]*pooledConn
+	stopCh    chan struct{}
+	closeOnce sync.Once
+	closed    bool
 }
 
 func newUpstreamConnPool() *upstreamConnPool {
 	p := &upstreamConnPool{
-		conns: make(map[string][]*pooledConn),
+		conns:  make(map[string][]*pooledConn),
+		stopCh: make(chan struct{}),
 	}
 	go p.reapLoop()
 	return p
@@ -42,6 +46,10 @@ func newUpstreamConnPool() *upstreamConnPool {
 func (p *upstreamConnPool) get(host string) *pooledConn {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	if p.closed {
+		return nil
+	}
 
 	conns := p.conns[host]
 	for len(conns) > 0 {
@@ -64,6 +72,11 @@ func (p *upstreamConnPool) put(host string, pc *pooledConn) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if p.closed {
+		pc.conn.Close()
+		return
+	}
+
 	conns := p.conns[host]
 	if len(conns) >= maxIdleConnsPerHost {
 		pc.conn.Close()
@@ -73,29 +86,53 @@ func (p *upstreamConnPool) put(host string, pc *pooledConn) {
 	p.conns[host] = append(conns, pc)
 }
 
+// Close stops the reaper goroutine and closes all pooled idle connections.
+func (p *upstreamConnPool) Close() {
+	if p == nil {
+		return
+	}
+	p.closeOnce.Do(func() {
+		close(p.stopCh)
+		p.mu.Lock()
+		p.closed = true
+		for host, conns := range p.conns {
+			for _, pc := range conns {
+				_ = pc.conn.Close()
+			}
+			delete(p.conns, host)
+		}
+		p.mu.Unlock()
+	})
+}
+
 // reapLoop periodically closes idle connections that have expired.
 func (p *upstreamConnPool) reapLoop() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 
-	for range ticker.C {
-		p.mu.Lock()
-		now := time.Now()
-		for host, conns := range p.conns {
-			alive := conns[:0]
-			for _, pc := range conns {
-				if now.Sub(pc.idleAt) > idleConnTimeout {
-					pc.conn.Close()
+	for {
+		select {
+		case <-p.stopCh:
+			return
+		case <-ticker.C:
+			p.mu.Lock()
+			now := time.Now()
+			for host, conns := range p.conns {
+				alive := conns[:0]
+				for _, pc := range conns {
+					if now.Sub(pc.idleAt) > idleConnTimeout {
+						pc.conn.Close()
+					} else {
+						alive = append(alive, pc)
+					}
+				}
+				if len(alive) == 0 {
+					delete(p.conns, host)
 				} else {
-					alive = append(alive, pc)
+					p.conns[host] = alive
 				}
 			}
-			if len(alive) == 0 {
-				delete(p.conns, host)
-			} else {
-				p.conns[host] = alive
-			}
+			p.mu.Unlock()
 		}
-		p.mu.Unlock()
 	}
 }

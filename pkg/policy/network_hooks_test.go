@@ -42,6 +42,12 @@ func TestEngine_OnRequest_NetworkHookBlock(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://api.example.com/v1", nil)
 	_, err := engine.OnRequest(req, "api.example.com")
 	require.ErrorIs(t, err, api.ErrBlocked)
+
+	// Uppercase and trailing-dot variants must not bypass host block rules.
+	_, err = engine.OnRequest(req, "API.EXAMPLE.COM")
+	require.ErrorIs(t, err, api.ErrBlocked)
+	_, err = engine.OnRequest(req, "api.example.com.:443")
+	require.ErrorIs(t, err, api.ErrBlocked)
 }
 
 func TestEngine_OnRequest_NetworkHookMutate(t *testing.T) {

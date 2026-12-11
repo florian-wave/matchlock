@@ -2,11 +2,14 @@ package net
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +22,7 @@ type HTTPInterceptor struct {
 	events   chan api.Event
 	caPool   *CAPool
 	connPool *upstreamConnPool
+	dialer   *safeDialer
 }
 
 func NewHTTPInterceptor(pol *policy.Engine, events chan api.Event, caPool *CAPool) *HTTPInterceptor {
@@ -27,7 +31,37 @@ func NewHTTPInterceptor(pol *policy.Engine, events chan api.Event, caPool *CAPoo
 		events:   events,
 		caPool:   caPool,
 		connPool: newUpstreamConnPool(),
+		dialer:   newSafeDialer(),
 	}
+}
+
+func (i *HTTPInterceptor) Close() {
+	if i != nil && i.connPool != nil {
+		i.connPool.Close()
+	}
+}
+
+// validateRequestHostPort verifies that an explicit port in an HTTP Host header
+// (if present) is well-formed and matches dstPort.
+func validateRequestHostPort(rawHost string, dstPort int) bool {
+	trimmed := strings.TrimSpace(rawHost)
+	if trimmed == "" {
+		return false
+	}
+
+	if h, portStr, err := net.SplitHostPort(trimmed); err == nil {
+		if h == "" {
+			return false
+		}
+		port, convErr := strconv.Atoi(portStr)
+		return convErr == nil && port == dstPort
+	}
+
+	if strings.HasPrefix(trimmed, "[") {
+		return strings.HasSuffix(trimmed, "]") && len(trimmed) > 2
+	}
+	// In HTTP Host headers, unbracketed colons indicate a malformed host:port.
+	return !strings.Contains(trimmed, ":")
 }
 
 func (i *HTTPInterceptor) HandleHTTP(guestConn net.Conn, dstIP string, dstPort int) {
@@ -43,9 +77,19 @@ func (i *HTTPInterceptor) HandleHTTP(guestConn net.Conn, dstIP string, dstPort i
 
 		start := time.Now()
 
-		host := req.Host
-		if host == "" {
+		rawHost := strings.TrimSpace(req.Host)
+		host := rawHost
+		if rawHost == "" {
+			if req.ProtoAtLeast(1, 1) {
+				i.emitBlockedEvent(req, dstIP, "missing Host header in HTTP/1.1 request")
+				writeHTTPError(guestConn, http.StatusBadRequest, "Missing Host header")
+				return
+			}
 			host = dstIP
+		} else if !validateRequestHostPort(rawHost, dstPort) {
+			i.emitBlockedEvent(req, rawHost, "Host header port does not match destination port")
+			writeHTTPError(guestConn, http.StatusBadRequest, "Invalid Host header")
+			return
 		}
 
 		if !i.policy.IsHostAllowed(host) {
@@ -54,20 +98,28 @@ func (i *HTTPInterceptor) HandleHTTP(guestConn net.Conn, dstIP string, dstPort i
 			return
 		}
 
-		modifiedReq, err := i.policy.OnRequest(req, host)
+		canonicalHost := policy.NormalizeHost(host)
+		modifiedReq, err := i.policy.OnRequest(req, canonicalHost)
 		if err != nil {
 			i.emitBlockedEvent(req, host, err.Error())
 			writeHTTPError(guestConn, http.StatusForbidden, "Blocked by policy")
 			return
 		}
 
-		targetHost := net.JoinHostPort(host, fmt.Sprintf("%d", dstPort))
+		targetHost := net.JoinHostPort(canonicalHost, strconv.Itoa(dstPort))
 
 		// Try to reuse an existing upstream connection from the pool.
 		pc := i.connPool.get(targetHost)
 		if pc == nil {
-			realConn, err := net.DialTimeout("tcp", targetHost, 30*time.Second)
+			dialCtx, cancel := context.WithTimeout(context.Background(), defaultDialTimeout)
+			realConn, err := i.dialer.dialTCP(dialCtx, i.policy, canonicalHost, dstPort)
+			cancel()
 			if err != nil {
+				if errors.Is(err, ErrBlockedIP) {
+					i.emitBlockedEvent(req, host, err.Error())
+					writeHTTPError(guestConn, http.StatusForbidden, "Blocked by policy")
+					return
+				}
 				writeHTTPError(guestConn, http.StatusBadGateway, "Failed to connect")
 				return
 			}
@@ -89,7 +141,7 @@ func (i *HTTPInterceptor) HandleHTTP(guestConn net.Conn, dstIP string, dstPort i
 			return
 		}
 
-		modifiedResp, err := i.policy.OnResponse(resp, modifiedReq, host)
+		modifiedResp, err := i.policy.OnResponse(resp, modifiedReq, canonicalHost)
 		if err != nil {
 			i.emitBlockedEvent(modifiedReq, host, err.Error())
 			writeHTTPError(guestConn, http.StatusForbidden, "Blocked by policy")
@@ -99,7 +151,7 @@ func (i *HTTPInterceptor) HandleHTTP(guestConn net.Conn, dstIP string, dstPort i
 		}
 
 		if isStreamingResponse(modifiedResp) {
-			i.emitEvent(modifiedReq, modifiedResp, host, time.Since(start))
+			i.emitEvent(modifiedReq, modifiedResp, canonicalHost, time.Since(start))
 			err := writeResponseHeadersAndStreamBody(guestConn, modifiedResp)
 			resp.Body.Close()
 			pc.conn.Close()
@@ -110,7 +162,7 @@ func (i *HTTPInterceptor) HandleHTTP(guestConn net.Conn, dstIP string, dstPort i
 		}
 
 		duration := time.Since(start)
-		i.emitEvent(modifiedReq, modifiedResp, host, duration)
+		i.emitEvent(modifiedReq, modifiedResp, canonicalHost, duration)
 
 		if err := writeResponse(guestConn, modifiedResp); err != nil {
 			resp.Body.Close()
@@ -148,7 +200,7 @@ func (i *HTTPInterceptor) HandleHTTPS(guestConn net.Conn, dstIP string, dstPort 
 	}
 	defer tlsConn.Close()
 
-	serverName := tlsConn.ConnectionState().ServerName
+	serverName := strings.TrimSpace(tlsConn.ConnectionState().ServerName)
 	if serverName == "" {
 		serverName = dstIP
 	}
@@ -158,10 +210,15 @@ func (i *HTTPInterceptor) HandleHTTPS(guestConn net.Conn, dstIP string, dstPort 
 		return
 	}
 
-	realConn, err := tls.Dial("tcp", net.JoinHostPort(serverName, fmt.Sprintf("%d", dstPort)), &tls.Config{
-		ServerName: serverName,
-	})
+	canonicalServerName := policy.NormalizeHost(serverName)
+
+	dialCtx, cancel := context.WithTimeout(context.Background(), defaultDialTimeout)
+	realConn, err := i.dialer.dialTLS(dialCtx, i.policy, canonicalServerName, dstPort)
+	cancel()
 	if err != nil {
+		if errors.Is(err, ErrBlockedIP) {
+			i.emitBlockedEvent(nil, serverName, err.Error())
+		}
 		return
 	}
 	defer realConn.Close()
@@ -175,11 +232,33 @@ func (i *HTTPInterceptor) HandleHTTPS(guestConn net.Conn, dstIP string, dstPort 
 			return
 		}
 
+		rawHost := strings.TrimSpace(req.Host)
+		if rawHost == "" {
+			if req.ProtoAtLeast(1, 1) {
+				i.emitBlockedEvent(req, canonicalServerName, "missing Host header in HTTP/1.1 request")
+				writeHTTPError(tlsConn, http.StatusBadRequest, "Missing Host header")
+				return
+			}
+			req.Host = canonicalServerName
+			rawHost = canonicalServerName
+		} else if !validateRequestHostPort(rawHost, dstPort) {
+			i.emitBlockedEvent(req, rawHost, "Host header port does not match destination port")
+			writeHTTPError(tlsConn, http.StatusBadRequest, "Invalid Host header")
+			return
+		}
+
+		// Prevent domain-fronting inside an allowed TLS tunnel (SNI != Host).
+		if policy.NormalizeHost(rawHost) != canonicalServerName {
+			i.emitBlockedEvent(req, rawHost, "Host header does not match TLS SNI")
+			writeHTTPError(tlsConn, http.StatusForbidden, "Blocked by policy")
+			return
+		}
+
 		start := time.Now()
 
-		modifiedReq, err := i.policy.OnRequest(req, serverName)
+		modifiedReq, err := i.policy.OnRequest(req, canonicalServerName)
 		if err != nil {
-			i.emitBlockedEvent(req, serverName, err.Error())
+			i.emitBlockedEvent(req, canonicalServerName, err.Error())
 			writeHTTPError(tlsConn, http.StatusForbidden, "Blocked by policy")
 			return
 		}
@@ -193,16 +272,16 @@ func (i *HTTPInterceptor) HandleHTTPS(guestConn net.Conn, dstIP string, dstPort 
 			return
 		}
 
-		modifiedResp, err := i.policy.OnResponse(resp, modifiedReq, serverName)
+		modifiedResp, err := i.policy.OnResponse(resp, modifiedReq, canonicalServerName)
 		if err != nil {
-			i.emitBlockedEvent(modifiedReq, serverName, err.Error())
+			i.emitBlockedEvent(modifiedReq, canonicalServerName, err.Error())
 			writeHTTPError(tlsConn, http.StatusForbidden, "Blocked by policy")
 			resp.Body.Close()
 			return
 		}
 
 		if isStreamingResponse(modifiedResp) {
-			i.emitEvent(modifiedReq, modifiedResp, serverName, time.Since(start))
+			i.emitEvent(modifiedReq, modifiedResp, canonicalServerName, time.Since(start))
 			if err := writeResponseHeadersAndStreamBody(tlsConn, modifiedResp); err != nil {
 				resp.Body.Close()
 				return
@@ -212,7 +291,7 @@ func (i *HTTPInterceptor) HandleHTTPS(guestConn net.Conn, dstIP string, dstPort 
 		}
 
 		duration := time.Since(start)
-		i.emitEvent(modifiedReq, modifiedResp, serverName, duration)
+		i.emitEvent(modifiedReq, modifiedResp, canonicalServerName, duration)
 
 		if err := writeResponse(tlsConn, modifiedResp); err != nil {
 			resp.Body.Close()
