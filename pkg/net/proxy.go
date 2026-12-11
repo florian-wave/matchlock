@@ -28,6 +28,7 @@ type TransparentProxy struct {
 	interceptor         *HTTPInterceptor
 	policy              *policy.Engine
 	events              chan api.Event
+	dnsServers          []string
 
 	httpPort        int
 	httpsPort       int
@@ -47,6 +48,7 @@ type ProxyConfig struct {
 	Policy          *policy.Engine
 	Events          chan api.Event
 	CAPool          *CAPool
+	DNSServers      []string
 }
 
 func NewTransparentProxy(cfg *ProxyConfig) (*TransparentProxy, error) {
@@ -89,6 +91,7 @@ func NewTransparentProxy(cfg *ProxyConfig) (*TransparentProxy, error) {
 		interceptor:         NewHTTPInterceptor(cfg.Policy, cfg.Events, cfg.CAPool),
 		policy:              cfg.Policy,
 		events:              cfg.Events,
+		dnsServers:          append([]string(nil), cfg.DNSServers...),
 		httpPort:            actualHTTPPort,
 		httpsPort:           actualHTTPSPort,
 		passthroughPort:     actualPassthroughPort,
@@ -153,6 +156,10 @@ func (tp *TransparentProxy) handleHTTPS(conn net.Conn, dstIP string, dstPort int
 }
 
 func (tp *TransparentProxy) handlePassthrough(conn net.Conn, dstIP string, dstPort int) {
+	if dstPort == 53 {
+		handleTCPDNSConn(conn, tp.dnsServers, tp.policy, tp.events)
+		return
+	}
 	defer conn.Close()
 
 	host := net.JoinHostPort(dstIP, fmt.Sprintf("%d", dstPort))

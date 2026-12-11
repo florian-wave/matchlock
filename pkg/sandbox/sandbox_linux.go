@@ -308,6 +308,7 @@ func New(ctx context.Context, config *api.Config, opts *Options) (sb *Sandbox, r
 			Policy:          policyEngine,
 			Events:          events,
 			CAPool:          caPool,
+			DNSServers:      config.Network.GetDNSServers(),
 		})
 		if err != nil {
 			machine.Close(ctx)
@@ -318,7 +319,7 @@ func New(ctx context.Context, config *api.Config, opts *Options) (sb *Sandbox, r
 
 		proxy.Start()
 
-		dnsForwarder, err = sandboxnet.NewDNSForwarder(gatewayIP, config.Network.GetDNSServers())
+		dnsForwarder, err = sandboxnet.NewDNSForwarderWithPolicy(gatewayIP, config.Network.GetDNSServers(), policyEngine, events)
 		if err != nil {
 			proxy.Close()
 			machine.Close(ctx)

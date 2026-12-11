@@ -48,7 +48,15 @@ type Event struct {
 	Type      string        `json:"type"`
 	Timestamp int64         `json:"timestamp"`
 	Network   *NetworkEvent `json:"network,omitempty"`
+	DNS       *DNSEvent     `json:"dns,omitempty"`
 	Exec      *ExecEvent    `json:"exec,omitempty"`
+}
+
+type DNSEvent struct {
+	Query       string `json:"query"`
+	QueryType   string `json:"query_type"`
+	Blocked     bool   `json:"blocked"`
+	BlockReason string `json:"block_reason,omitempty"`
 }
 
 type NetworkEvent struct {

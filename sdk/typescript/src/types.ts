@@ -173,6 +173,38 @@ export interface VolumeInfo {
   path: string;
 }
 
+export interface DNSEvent {
+  query: string;
+  queryType: string;
+  blocked: boolean;
+  blockReason?: string;
+}
+
+export interface NetworkEvent {
+  method: string;
+  url: string;
+  host: string;
+  statusCode: number;
+  requestBytes: number;
+  responseBytes: number;
+  durationMs: number;
+  blocked: boolean;
+  blockReason?: string;
+}
+
+export interface ExecEvent {
+  command: string;
+  exitCode: number;
+}
+
+export interface SandboxEvent {
+  type: "network" | "dns" | "exec" | string;
+  timestamp: number;
+  network?: NetworkEvent;
+  dns?: DNSEvent;
+  exec?: ExecEvent;
+}
+
 export type StreamWriter =
   | NodeJS.WritableStream
   | ((chunk: Buffer) => void | Promise<void>);
