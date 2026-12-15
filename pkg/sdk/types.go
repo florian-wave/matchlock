@@ -85,6 +85,12 @@ type Secret struct {
 	Hosts []string
 }
 
+// Event types emitted over the JSON-RPC event stream.
+type Event = api.Event
+type DNSEvent = api.DNSEvent
+type NetworkEvent = api.NetworkEvent
+type ExecEvent = api.ExecEvent
+
 // Network hook phases.
 type NetworkHookPhase = string
 

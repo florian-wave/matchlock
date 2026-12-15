@@ -41,9 +41,6 @@ const (
 
 	// writeBufSize is the capacity of pooled write buffers for outbound packets.
 	writeBufSize = 64 * 1024
-
-	// dnsUpstreamTimeout bounds upstream DNS exchanges.
-	dnsUpstreamTimeout = 5 * time.Second
 )
 
 type NetworkStack struct {
@@ -348,6 +345,8 @@ func (ns *NetworkStack) handleTCPConnection(r *tcp.ForwarderRequest) {
 	dstIP := id.LocalAddress.String()
 
 	switch dstPort {
+	case 53:
+		go handleTCPDNSConn(guestConn, ns.dnsServers, ns.policy, ns.events)
 	case 80:
 		go ns.interceptor.HandleHTTP(guestConn, dstIP, int(dstPort))
 	case 443:
@@ -433,9 +432,17 @@ func (ns *NetworkStack) handleDNS(r *udp.ForwarderRequest) {
 	guestConn := gonet.NewUDPConn(&wq, ep)
 	defer guestConn.Close()
 
-	buf := make([]byte, 512)
+	buf := make([]byte, dnsPacketBufSize)
 	n, _, err := guestConn.ReadFrom(buf)
 	if err != nil {
+		return
+	}
+
+	upstreamQuery, blockedResp, allowed := evaluateDNSQuery(buf[:n], ns.policy, ns.events)
+	if !allowed {
+		if len(blockedResp) > 0 {
+			_, _ = guestConn.Write(blockedResp)
+		}
 		return
 	}
 
@@ -445,7 +452,7 @@ func (ns *NetworkStack) handleDNS(r *udp.ForwarderRequest) {
 	}
 	idx := ns.dnsIndex.Add(1) - 1
 	server := ns.dnsServers[idx%uint64(len(ns.dnsServers))]
-	resp, err := exchangeDNS(buf[:n], server, dnsUpstreamTimeout)
+	resp, err := exchangeDNS(upstreamQuery, server, dnsUpstreamTimeout)
 	if err != nil {
 		slog.Debug("DNS upstream exchange failed", "server", server, "error", err)
 		return
@@ -471,20 +478,13 @@ func exchangeDNS(query []byte, server string, timeout time.Duration) ([]byte, er
 		return nil, err
 	}
 
-	resp := make([]byte, 512)
+	resp := make([]byte, dnsPacketBufSize)
 	respN, err := dnsConn.Read(resp)
 	if err != nil {
 		return nil, err
 	}
 
 	return resp[:respN], nil
-}
-
-func dnsServerAddr(server string) string {
-	if _, _, err := net.SplitHostPort(server); err == nil {
-		return server
-	}
-	return net.JoinHostPort(server, "53")
 }
 
 func (ns *NetworkStack) emitBlockedEvent(host, reason string) {

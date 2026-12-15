@@ -9,12 +9,16 @@ import (
 	"time"
 
 	"github.com/jingkaihe/matchlock/internal/errx"
+	"github.com/jingkaihe/matchlock/pkg/api"
+	"github.com/jingkaihe/matchlock/pkg/policy"
 )
 
 // DNSForwarder relays guest DNS queries to upstream resolvers.
 type DNSForwarder struct {
 	conn       *net.UDPConn
 	dnsServers []string
+	policy     *policy.Engine
+	events     chan api.Event
 
 	requests  chan dnsRequest
 	stopCh    chan struct{}
@@ -31,16 +35,20 @@ type dnsRequest struct {
 }
 
 const (
-	dnsUpstreamTimeout = 5 * time.Second
-	dnsPacketBufSize   = 4096
 	// Bound concurrent upstream exchanges so a guest cannot create an
 	// unbounded number of goroutines or sockets by flooding DNS traffic.
 	dnsWorkerCount = 32
 	dnsQueueSize   = 128
 )
 
-// NewDNSForwarder starts a UDP forwarder on bindAddr.
+// NewDNSForwarder starts a UDP forwarder on bindAddr without policy filtering.
 func NewDNSForwarder(bindAddr string, dnsServers []string) (*DNSForwarder, error) {
+	return NewDNSForwarderWithPolicy(bindAddr, dnsServers, nil, nil)
+}
+
+// NewDNSForwarderWithPolicy starts a UDP forwarder on bindAddr that enforces
+// allowlist filtering and emits DNS audit events via pol and events.
+func NewDNSForwarderWithPolicy(bindAddr string, dnsServers []string, pol *policy.Engine, events chan api.Event) (*DNSForwarder, error) {
 	if len(dnsServers) == 0 {
 		return nil, errx.With(ErrListen, " no DNS servers configured for forwarder")
 	}
@@ -55,6 +63,8 @@ func NewDNSForwarder(bindAddr string, dnsServers []string) (*DNSForwarder, error
 	d := &DNSForwarder{
 		conn:       conn,
 		dnsServers: append([]string(nil), dnsServers...),
+		policy:     pol,
+		events:     events,
 		requests:   make(chan dnsRequest, dnsQueueSize),
 		stopCh:     make(chan struct{}),
 		upstreams:  make(map[net.Conn]struct{}),
@@ -119,11 +129,19 @@ func (d *DNSForwarder) worker() {
 }
 
 func (d *DNSForwarder) forward(query []byte, clientAddr *net.UDPAddr) {
+	upstreamQuery, blockedResp, allowed := evaluateDNSQuery(query, d.policy, d.events)
+	if !allowed {
+		if len(blockedResp) > 0 && !d.isStopping() {
+			_, _ = d.conn.WriteToUDP(blockedResp, clientAddr)
+		}
+		return
+	}
+
 	for _, server := range d.dnsServers {
 		if d.isStopping() {
 			return
 		}
-		resp, err := d.exchange(query, server)
+		resp, err := d.exchange(upstreamQuery, server)
 		if err != nil {
 			continue
 		}
@@ -202,11 +220,4 @@ func (d *DNSForwarder) closeUpstreams() {
 	for _, upstream := range upstreams {
 		_ = upstream.Close()
 	}
-}
-
-func dnsServerAddr(server string) string {
-	if _, _, err := net.SplitHostPort(server); err == nil {
-		return server
-	}
-	return net.JoinHostPort(server, "53")
 }

@@ -433,6 +433,57 @@ class VolumeInfo:
     """Host filesystem path to the backing ext4 image."""
 
 
+@dataclass
+class DNSEvent:
+    """DNS query audit event."""
+
+    query: str
+    """Normalized queried domain name."""
+
+    query_type: str
+    """DNS record type (e.g., A, AAAA, TXT)."""
+
+    blocked: bool = False
+    """Whether the query was blocked by policy."""
+
+    block_reason: str = ""
+    """Reason the query was blocked, when applicable."""
+
+
+@dataclass
+class NetworkEvent:
+    """Outbound HTTP/HTTPS/TCP network audit event."""
+
+    method: str = ""
+    url: str = ""
+    host: str = ""
+    status_code: int = 0
+    request_bytes: int = 0
+    response_bytes: int = 0
+    duration_ms: int = 0
+    blocked: bool = False
+    block_reason: str = ""
+
+
+@dataclass
+class ExecEvent:
+    """Guest command execution event."""
+
+    command: str = ""
+    exit_code: int = 0
+
+
+@dataclass
+class SandboxEvent:
+    """Envelope for sandbox audit events."""
+
+    type: str
+    timestamp: int
+    network: NetworkEvent | None = None
+    dns: DNSEvent | None = None
+    exec: ExecEvent | None = None
+
+
 class MatchlockError(Exception):
     """Base exception for Matchlock errors."""
 

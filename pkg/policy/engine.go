@@ -199,6 +199,36 @@ func (e *Engine) BlockPrivateIPs() bool {
 	return e.blockPrivateIPs
 }
 
+func (e *Engine) HasAllowedHosts() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return len(e.allowedHosts) > 0
+}
+
+// IsHostPatternAllowed checks whether host matches the configured allowlist
+// patterns without performing any host-side DNS lookup. This is used by the
+// DNS interceptor so checking a guest query never leaks the queried domain
+// upstream through the host resolver.
+func (e *Engine) IsHostPatternAllowed(host string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	if len(e.allowedHosts) == 0 {
+		return true
+	}
+
+	normalized := NormalizeHost(host)
+	if normalized == "" {
+		return false
+	}
+	for _, pattern := range e.allowedHosts {
+		if matchAllowPattern(pattern, normalized) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsHostAllowed evaluates whether host is permitted by policy without performing
 // any host-side DNS lookup. Literal IP targets are validated against private and
 // bogon prefixes immediately; domain names are resolved and IP-validated once at
@@ -366,9 +396,6 @@ func isLiteralIP(host string) bool {
 	return err == nil
 }
 
-// matchAllowPattern matches a normalized allowlist or secret host pattern
-// against a normalized target host. Wildcard patterns match domain names only;
-// raw IP literals must be allowlisted explicitly.
 func matchAllowPattern(pattern, normalizedHost string) bool {
 	normalizedPattern := NormalizeHost(pattern)
 	if normalizedPattern == "" || normalizedHost == "" {

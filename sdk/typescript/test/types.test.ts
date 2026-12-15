@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultConfig,
+  type DNSEvent,
   MatchlockError,
   NETWORK_HOOK_ACTION_ALLOW,
   NETWORK_HOOK_ACTION_BLOCK,
@@ -8,6 +9,7 @@ import {
   NETWORK_HOOK_PHASE_AFTER,
   NETWORK_HOOK_PHASE_BEFORE,
   RPCError,
+  type SandboxEvent,
 } from "../src";
 
 describe("types and errors", () => {
@@ -39,5 +41,19 @@ describe("types and errors", () => {
       binaryPath: "matchlock",
       useSudo: false,
     });
+  });
+
+  it("exposes DNS and sandbox event types", () => {
+    const dns: DNSEvent = {
+      query: "api.anthropic.com",
+      queryType: "A",
+      blocked: false,
+    };
+    const ev: SandboxEvent = {
+      type: "dns",
+      timestamp: 1700000000,
+      dns,
+    };
+    expect(ev.dns?.query).toBe("api.anthropic.com");
   });
 });

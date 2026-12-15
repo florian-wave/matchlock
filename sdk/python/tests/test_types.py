@@ -3,6 +3,8 @@
 from matchlock.types import (
     Config,
     CreateOptions,
+    DNSEvent,
+    ExecEvent,
     ExecInteractiveResult,
     ExecPipeResult,
     ExecResult,
@@ -10,6 +12,7 @@ from matchlock.types import (
     FileInfo,
     MatchlockError,
     NetworkBodyTransform,
+    NetworkEvent,
     NetworkHookRequest,
     NetworkHookRequestMutation,
     NetworkHookResponseMutation,
@@ -24,6 +27,7 @@ from matchlock.types import (
     PortForward,
     PortForwardBinding,
     RPCError,
+    SandboxEvent,
     Secret,
 )
 
@@ -361,3 +365,24 @@ class TestRPCError:
         assert RPCError.VM_FAILED == -32000
         assert RPCError.EXEC_FAILED == -32001
         assert RPCError.FILE_FAILED == -32002
+
+
+class TestSandboxEventTypes:
+    def test_dns_event(self):
+        dns = DNSEvent(
+            query="api.anthropic.com",
+            query_type="A",
+            blocked=False,
+        )
+        ev = SandboxEvent(type="dns", timestamp=1700000000, dns=dns)
+        assert ev.type == "dns"
+        assert ev.dns is not None
+        assert ev.dns.query == "api.anthropic.com"
+        assert ev.dns.query_type == "A"
+        assert ev.dns.blocked is False
+
+    def test_network_and_exec_events(self):
+        net_ev = NetworkEvent(host="evil.example", blocked=True, block_reason="allowlist")
+        exec_ev = ExecEvent(command="id", exit_code=0)
+        assert net_ev.blocked is True
+        assert exec_ev.exit_code == 0
