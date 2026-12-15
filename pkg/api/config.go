@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -99,6 +100,7 @@ type NetworkConfig struct {
 	AllowedHosts    []string                   `json:"allowed_hosts,omitempty"`
 	AddHosts        []HostIPMapping            `json:"add_hosts,omitempty"`
 	BlockPrivateIPs bool                       `json:"block_private_ips,omitempty"`
+	DefaultDeny     bool                       `json:"default_deny,omitempty"`
 	NoNetwork       bool                       `json:"no_network,omitempty"`
 	Intercept       bool                       `json:"intercept,omitempty"`
 	Interception    *NetworkInterceptionConfig `json:"interception,omitempty"`
@@ -107,6 +109,20 @@ type NetworkConfig struct {
 	DNSServers      []string                   `json:"dns_servers,omitempty"`
 	Hostname        string                     `json:"hostname,omitempty"`
 	MTU             int                        `json:"mtu,omitempty"`
+}
+
+// HasEffectiveAllowedHosts reports whether AllowedHosts contains at least one
+// non-empty host pattern after trimming whitespace and trailing dots.
+func (n *NetworkConfig) HasEffectiveAllowedHosts() bool {
+	if n == nil {
+		return false
+	}
+	for _, h := range n.AllowedHosts {
+		if strings.TrimRight(strings.TrimSpace(h), ".") != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // GetDNSServers returns the configured DNS servers or defaults.
@@ -144,6 +160,9 @@ func (n *NetworkConfig) Validate() error {
 	}
 	if n.Intercept {
 		return errx.With(ErrInvalidConfig, ": network.no_network cannot be combined with network.intercept")
+	}
+	if n.DefaultDeny {
+		return errx.With(ErrInvalidConfig, ": network.no_network cannot be combined with network.default_deny")
 	}
 	if n.Interception != nil {
 		return errx.With(ErrInvalidConfig, ": network.no_network cannot be combined with network.interception")

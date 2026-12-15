@@ -145,6 +145,18 @@ func TestNetworkConfigValidateNoNetworkWithIntercept(t *testing.T) {
 	assert.Contains(t, err.Error(), "network.no_network")
 }
 
+func TestNetworkConfigValidateNoNetworkWithDefaultDeny(t *testing.T) {
+	cfg := &NetworkConfig{
+		NoNetwork:   true,
+		DefaultDeny: true,
+	}
+
+	err := cfg.Validate()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidConfig)
+	assert.Contains(t, err.Error(), "network.default_deny")
+}
+
 func TestNetworkConfigValidateNoNetworkWithInterceptionRules(t *testing.T) {
 	cfg := &NetworkConfig{
 		NoNetwork: true,

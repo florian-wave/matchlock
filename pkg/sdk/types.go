@@ -33,6 +33,9 @@ type CreateOptions struct {
 	// BlockPrivateIPsSet marks whether BlockPrivateIPs was explicitly set.
 	// When false, the SDK preserves API defaults for private IP blocking.
 	BlockPrivateIPsSet bool
+	// DefaultDeny denies all outbound network hosts not explicitly listed in AllowedHosts,
+	// even when AllowedHosts is empty.
+	DefaultDeny bool
 	// NoNetwork disables guest network egress entirely (no guest NIC).
 	NoNetwork bool
 	// ForceInterception forces network interception even when allow-list/secrets are empty.

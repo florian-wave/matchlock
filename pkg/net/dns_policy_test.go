@@ -404,3 +404,30 @@ func TestHandleTCPDNSConn_EnforcesPolicyAndRelaysAllowed(t *testing.T) {
 	assert.False(t, ev2.DNS.Blocked)
 	assert.Equal(t, "api.anthropic.com", ev2.DNS.Query)
 }
+
+func TestEvaluateDNSQuery_BlocksAllWhenDefaultDenyOrAfterRemovingLastHost(t *testing.T) {
+	pol := policy.NewEngine(&api.NetworkConfig{
+		DefaultDeny: true,
+	})
+	events := make(chan api.Event, 4)
+
+	upstreamQuery, resp, allow := evaluateDNSQuery(makeDNSQuery(0x7777, dnsTypeA, "example.com"), pol, events)
+	assert.False(t, allow)
+	assert.Nil(t, upstreamQuery)
+	require.GreaterOrEqual(t, len(resp), dnsHeaderSize)
+	assert.Equal(t, dnsRcodeNXDomain, resp[3]&0x0F)
+	ev := <-events
+	require.NotNil(t, ev.DNS)
+	assert.True(t, ev.DNS.Blocked)
+
+	polRuntime := policy.NewEngine(&api.NetworkConfig{
+		AllowedHosts: []string{"api.anthropic.com"},
+	})
+	polRuntime.RemoveAllowedHosts("api.anthropic.com")
+	upstreamQuery, resp, allow = evaluateDNSQuery(makeDNSQuery(0x7778, dnsTypeA, "api.anthropic.com"), polRuntime, events)
+	assert.False(t, allow)
+	assert.Nil(t, upstreamQuery)
+	assert.Equal(t, dnsRcodeNXDomain, resp[3]&0x0F)
+	ev = <-events
+	assert.True(t, ev.DNS.Blocked)
+}

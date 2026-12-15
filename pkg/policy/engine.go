@@ -14,13 +14,14 @@ import (
 )
 
 type Engine struct {
-	mu              sync.RWMutex
-	blockPrivateIPs bool
-	allowedHosts    []string
-	secrets         map[string]api.Secret
-	placeholders    map[string]string
-	networkRules    []compiledNetworkRule
-	networkHook     networkHookInvoker
+	mu                sync.RWMutex
+	blockPrivateIPs   bool
+	allowedHosts      []string
+	secrets           map[string]api.Secret
+	placeholders      map[string]string
+	networkRules      []compiledNetworkRule
+	networkHook       networkHookInvoker
+	allowlistEnforced bool
 }
 
 func NewEngine(config *api.NetworkConfig) *Engine {
@@ -43,13 +44,16 @@ func NewEngine(config *api.NetworkConfig) *Engine {
 		placeholders[name] = placeholder
 	}
 
+	allowed := normalizeHostList(config.AllowedHosts)
+
 	return &Engine{
-		blockPrivateIPs: config.BlockPrivateIPs,
-		allowedHosts:    normalizeHostList(config.AllowedHosts),
-		secrets:         secrets,
-		placeholders:    placeholders,
-		networkRules:    compileNetworkRules(config.Interception),
-		networkHook:     newNetworkHookInvoker(config),
+		blockPrivateIPs:   config.BlockPrivateIPs,
+		allowedHosts:      allowed,
+		secrets:           secrets,
+		placeholders:      placeholders,
+		networkRules:      compileNetworkRules(config.Interception),
+		networkHook:       newNetworkHookInvoker(config),
+		allowlistEnforced: config.DefaultDeny || len(allowed) > 0,
 	}
 }
 
@@ -135,6 +139,7 @@ func (e *Engine) AddAllowedHosts(hosts ...string) []string {
 
 	if len(added) > 0 {
 		e.allowedHosts = next
+		e.allowlistEnforced = true
 	}
 
 	return added
@@ -202,7 +207,7 @@ func (e *Engine) BlockPrivateIPs() bool {
 func (e *Engine) HasAllowedHosts() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return len(e.allowedHosts) > 0
+	return e.allowlistEnforced
 }
 
 // IsHostPatternAllowed checks whether host matches the configured allowlist
@@ -213,7 +218,7 @@ func (e *Engine) IsHostPatternAllowed(host string) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	if len(e.allowedHosts) == 0 {
+	if !e.allowlistEnforced {
 		return true
 	}
 
@@ -246,7 +251,7 @@ func (e *Engine) IsHostAllowed(host string) bool {
 		return false
 	}
 
-	if len(e.allowedHosts) == 0 {
+	if !e.allowlistEnforced {
 		return true
 	}
 

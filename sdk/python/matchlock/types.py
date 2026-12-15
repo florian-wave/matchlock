@@ -311,6 +311,9 @@ class CreateOptions:
     block_private_ips_set: bool = False
     """Whether block_private_ips was explicitly set by the caller."""
 
+    default_deny: bool = False
+    """Deny all outbound hosts not explicitly listed in allowed_hosts, even when empty."""
+
     no_network: bool = False
     """Disable guest network egress entirely (no guest NIC)."""
 

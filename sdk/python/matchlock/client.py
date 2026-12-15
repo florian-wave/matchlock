@@ -738,6 +738,7 @@ class Client:
             opts.allowed_hosts
             or opts.secrets
             or opts.force_interception
+            or opts.default_deny
             or opts.network_interception is not None
         ):
             raise MatchlockError(
@@ -814,6 +815,7 @@ class Client:
         has_hostname = bool(opts.hostname)
         has_mtu = opts.network_mtu > 0
         has_no_network = opts.no_network
+        has_default_deny = opts.default_deny
         has_force_interception = opts.force_interception
         has_network_interception = wire_interception is not None
 
@@ -829,6 +831,7 @@ class Client:
             or has_hostname
             or has_mtu
             or has_no_network
+            or has_default_deny
             or has_block_private_override
             or has_force_interception
             or has_network_interception
@@ -855,6 +858,8 @@ class Client:
             "allowed_hosts": opts.allowed_hosts,
             "block_private_ips": block_private_ips,
         }
+        if has_default_deny:
+            network["default_deny"] = True
         if has_add_hosts:
             network["add_hosts"] = [
                 {"host": mapping.host, "ip": mapping.ip} for mapping in opts.add_hosts

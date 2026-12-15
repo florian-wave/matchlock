@@ -149,7 +149,7 @@ func New(ctx context.Context, config *api.Config, opts *Options) (sb *Sandbox, r
 	}
 
 	// Create CAPool early and inject cert into writable upper before VM creation
-	needsProxy := !noNetwork && config.Network != nil && (config.Network.Intercept || config.Network.Interception != nil || len(config.Network.AllowedHosts) > 0 || len(config.Network.Secrets) > 0)
+	needsProxy := !noNetwork && config.Network != nil && (config.Network.Intercept || config.Network.DefaultDeny || config.Network.Interception != nil || config.Network.HasEffectiveAllowedHosts() || len(config.Network.Secrets) > 0)
 	var caPool *sandboxnet.CAPool
 	if needsProxy {
 		var err error
@@ -420,6 +420,10 @@ func (s *Sandbox) AllowedHosts(ctx context.Context) ([]string, error) {
 		return nil, errx.With(ErrAllowListUnavailable, ": sandbox was started without network interception")
 	}
 	return s.policy.AllowedHosts(), nil
+}
+
+func (s *Sandbox) AllowlistEnforced() bool {
+	return s.policy != nil && s.policy.HasAllowedHosts()
 }
 
 // Start starts the sandbox VM.

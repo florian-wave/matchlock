@@ -57,11 +57,13 @@ func TestCLIAllowListAddDeleteRuntime(t *testing.T) {
 	)
 	require.Equalf(t, 0, deleteAllExit, "allow-list delete-all failed: %s", deleteAllErr)
 	assert.Contains(t, deleteAllOut, "Removed from "+vmID+": example.com")
-	assert.Contains(t, deleteAllOut, "Current allow-list: (empty: all hosts allowed)")
+	assert.Contains(t, deleteAllOut, "Current allow-list: (empty: all hosts denied)")
 
-	openOut, openErr, openExit := runCLIWithTimeout(t, 45*time.Second,
-		"exec", vmID, "--", "sh", "-c", "wget -q -T 10 -O - http://httpbin.org/get 2>&1",
+	closedOut, closedErr, closedExit := runCLIWithTimeout(t, 45*time.Second,
+		"exec", vmID, "--", "sh", "-c", "wget -q -T 10 -O - http://httpbin.org/get 2>&1 || echo BLOCKED",
 	)
-	require.Equalf(t, 0, openExit, "exec after clearing allow-list failed: %s", openErr)
-	assert.Contains(t, openOut+openErr, `"url"`)
+	require.Equalf(t, 0, closedExit, "exec after clearing allow-list failed: %s", closedErr)
+	combinedClosed := closedOut + closedErr
+	assert.Contains(t, combinedClosed, "BLOCKED")
+	assert.NotContains(t, combinedClosed, `"url"`)
 }

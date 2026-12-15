@@ -62,6 +62,69 @@ func TestEngine_RemoveAllowedHosts(t *testing.T) {
 	assert.Equal(t, []string{"api.anthropic.com"}, engine.AllowedHosts())
 }
 
+func TestEngine_RemoveLastAllowedHost_RemainsDenyAll(t *testing.T) {
+	engine := NewEngine(&api.NetworkConfig{
+		AllowedHosts: []string{"api.openai.com"},
+	})
+
+	require.True(t, engine.IsHostAllowed("api.openai.com"))
+	require.False(t, engine.IsHostAllowed("evil.example"))
+
+	removed := engine.RemoveAllowedHosts("api.openai.com")
+	assert.Equal(t, []string{"api.openai.com"}, removed)
+	assert.Empty(t, engine.AllowedHosts())
+
+	// Removing the last allowed host must stay fail-closed (never flip to allow-all).
+	assert.False(t, engine.IsHostAllowed("api.openai.com"))
+	assert.False(t, engine.IsHostAllowed("evil.example"))
+}
+
+func TestEngine_DefaultDeny_EmptyAllowlistDeniesAll(t *testing.T) {
+	engine := NewEngine(&api.NetworkConfig{
+		DefaultDeny: true,
+	})
+
+	assert.False(t, engine.IsHostAllowed("example.com"))
+
+	engine.AddAllowedHosts("api.anthropic.com")
+	assert.True(t, engine.IsHostAllowed("api.anthropic.com"))
+	assert.False(t, engine.IsHostAllowed("evil.example"))
+
+	engine.RemoveAllowedHosts("api.anthropic.com")
+	assert.False(t, engine.IsHostAllowed("api.anthropic.com"))
+	assert.False(t, engine.IsHostAllowed("evil.example"))
+}
+
+func TestEngine_AddThenRemoveAllowedHost_RemainsDenyAll(t *testing.T) {
+	engine := NewEngine(&api.NetworkConfig{})
+	require.True(t, engine.IsHostAllowed("example.com"))
+
+	engine.AddAllowedHosts("api.openai.com")
+	assert.True(t, engine.IsHostAllowed("api.openai.com"))
+	assert.False(t, engine.IsHostAllowed("example.com"))
+
+	engine.RemoveAllowedHosts("api.openai.com")
+	assert.False(t, engine.IsHostAllowed("api.openai.com"))
+	assert.False(t, engine.IsHostAllowed("example.com"))
+	assert.True(t, engine.HasAllowedHosts())
+}
+
+func TestEngine_WhitespaceOnlyAllowedHosts_DoesNotTripEnforcement(t *testing.T) {
+	cfg := &api.NetworkConfig{
+		AllowedHosts: []string{"   ", "", " . "},
+	}
+	orig := append([]string(nil), cfg.AllowedHosts...)
+	engine := NewEngine(cfg)
+
+	assert.False(t, engine.HasAllowedHosts())
+	assert.Empty(t, engine.AllowedHosts())
+	assert.True(t, engine.IsHostAllowed("example.com"))
+
+	engine.AddAllowedHosts("api.openai.com")
+	assert.True(t, engine.HasAllowedHosts())
+	assert.Equal(t, orig, cfg.AllowedHosts, "caller NetworkConfig slice must not be mutated")
+}
+
 func TestEngine_IsHostAllowed_BlockPrivateIPs(t *testing.T) {
 	engine := NewEngine(&api.NetworkConfig{
 		BlockPrivateIPs: true,

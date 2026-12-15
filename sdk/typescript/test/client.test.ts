@@ -233,6 +233,39 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("sends create payload with defaultDeny and rejects noNetwork conflict", async () => {
+    const conflictClient = new Client();
+    await expect(
+      conflictClient.create(
+        new Sandbox("alpine:latest").withNoNetwork().withDefaultDeny().options(),
+      ),
+    ).rejects.toThrow("no network cannot be combined");
+
+    const fake = installFakeProcess();
+    const client = new Client();
+
+    const createPromise = client.create(
+      new Sandbox("alpine:latest").withDefaultDeny().options(),
+    );
+
+    const request = await fake.waitForRequest("create");
+    expect(request.params?.network).toEqual({
+      allowed_hosts: [],
+      block_private_ips: true,
+      default_deny: true,
+    });
+
+    fake.pushResponse({
+      jsonrpc: "2.0",
+      id: request.id,
+      result: { id: "vm-default-deny" },
+    });
+    await expect(createPromise).resolves.toBe("vm-default-deny");
+
+    fake.close();
+    await client.close();
+  });
+
   it("sends create payload with callback-based network interception rule", async () => {
     const fake = installFakeProcess();
     const client = new Client();

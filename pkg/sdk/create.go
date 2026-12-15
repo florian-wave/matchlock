@@ -35,7 +35,7 @@ func (c *Client) Create(opts CreateOptions) (string, error) {
 	if opts.NetworkMTU < 0 {
 		return "", ErrInvalidNetworkMTU
 	}
-	if opts.NoNetwork && (len(opts.AllowedHosts) > 0 || len(opts.Secrets) > 0 || opts.ForceInterception || opts.NetworkInterception != nil) {
+	if opts.NoNetwork && (len(opts.AllowedHosts) > 0 || len(opts.Secrets) > 0 || opts.ForceInterception || opts.DefaultDeny || opts.NetworkInterception != nil) {
 		return "", ErrNoNetworkConflict
 	}
 	for _, mapping := range opts.AddHosts {
@@ -137,11 +137,12 @@ func buildCreateNetworkParams(opts CreateOptions, wireInterception *api.NetworkI
 	hasHostname := len(opts.Hostname) > 0
 	hasMTU := opts.NetworkMTU > 0
 	hasNoNetwork := opts.NoNetwork
+	hasDefaultDeny := opts.DefaultDeny
 	hasForceInterception := opts.ForceInterception
 	hasNetworkInterception := wireInterception != nil
 	blockPrivateIPs, hasBlockPrivateIPsOverride := resolveCreateBlockPrivateIPs(opts)
 
-	includeNetwork := hasAllowedHosts || hasAddHosts || hasSecrets || hasDNSServers || hasHostname || hasMTU || hasNoNetwork || hasBlockPrivateIPsOverride || hasForceInterception || hasNetworkInterception
+	includeNetwork := hasAllowedHosts || hasAddHosts || hasSecrets || hasDNSServers || hasHostname || hasMTU || hasNoNetwork || hasDefaultDeny || hasBlockPrivateIPsOverride || hasForceInterception || hasNetworkInterception
 	if !includeNetwork {
 		return nil
 	}
@@ -171,6 +172,9 @@ func buildCreateNetworkParams(opts CreateOptions, wireInterception *api.NetworkI
 	network := map[string]interface{}{
 		"allowed_hosts":     opts.AllowedHosts,
 		"block_private_ips": blockPrivateIPs,
+	}
+	if hasDefaultDeny {
+		network["default_deny"] = true
 	}
 	if hasForceInterception || hasNetworkInterception {
 		network["intercept"] = true

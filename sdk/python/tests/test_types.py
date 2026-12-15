@@ -78,6 +78,7 @@ class TestCreateOptions:
         assert opts.allowed_hosts == []
         assert opts.block_private_ips is False
         assert opts.block_private_ips_set is False
+        assert opts.default_deny is False
         assert opts.no_network is False
         assert opts.force_interception is False
         assert opts.env == {}

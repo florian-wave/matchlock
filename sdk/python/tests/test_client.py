@@ -413,6 +413,34 @@ class TestClientCreate:
         finally:
             fake.close_stdout()
 
+    def test_create_sends_default_deny_and_rejects_no_network_conflict(self):
+        client, fake = make_client_with_fake()
+        try:
+            with pytest.raises(MatchlockError, match="no network cannot be combined"):
+                client.create(CreateOptions(image="img", no_network=True, default_deny=True))
+
+            def respond():
+                import time
+
+                time.sleep(0.05)
+                fake.push_response({"jsonrpc": "2.0", "id": 1, "result": {"id": "vm-dd"}})
+
+            t = threading.Thread(target=respond, daemon=True)
+            t.start()
+            vm_id = client.create(CreateOptions(image="img", default_deny=True))
+            assert vm_id == "vm-dd"
+
+            req_line = fake.stdin.getvalue().splitlines()[0]
+            req = json.loads(req_line)
+            assert req["params"]["network"] == {
+                "allowed_hosts": [],
+                "block_private_ips": True,
+                "default_deny": True,
+            }
+            t.join(timeout=2)
+        finally:
+            fake.close_stdout()
+
     def test_create_defaults_block_private_ips_when_network_is_set(self):
         client, fake = make_client_with_fake()
         try:

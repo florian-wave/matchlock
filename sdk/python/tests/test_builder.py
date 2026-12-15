@@ -88,6 +88,7 @@ class TestSandboxChaining:
         assert isinstance(s.with_dns_servers("1.1.1.1"), Sandbox)
         assert isinstance(s.with_network_mtu(1200), Sandbox)
         assert isinstance(s.with_no_network(), Sandbox)
+        assert isinstance(s.with_default_deny(), Sandbox)
         assert isinstance(s.with_port_forward(18080, 8080), Sandbox)
         assert isinstance(s.with_port_forward_addresses("127.0.0.1"), Sandbox)
 
@@ -206,6 +207,10 @@ class TestSandboxNetwork:
     def test_no_network(self):
         opts = Sandbox("img").with_no_network().options()
         assert opts.no_network is True
+
+    def test_default_deny(self):
+        opts = Sandbox("img").with_default_deny().options()
+        assert opts.default_deny is True
 
     def test_port_forwards(self):
         opts = (

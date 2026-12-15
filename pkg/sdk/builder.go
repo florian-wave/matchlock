@@ -166,6 +166,13 @@ func (b *SandboxBuilder) WithNoNetwork() *SandboxBuilder {
 	return b
 }
 
+// WithDefaultDeny denies all outbound network hosts not explicitly listed in AllowHost,
+// even when the initial allow-list is empty.
+func (b *SandboxBuilder) WithDefaultDeny() *SandboxBuilder {
+	b.opts.DefaultDeny = true
+	return b
+}
+
 // WithNetworkInterception enables network interception.
 // With no args, it only forces interception for runtime allow-list mutation.
 // With one config arg, it also installs network interception rules.

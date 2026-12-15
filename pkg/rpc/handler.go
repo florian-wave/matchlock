@@ -75,6 +75,10 @@ type interactiveExecVM interface {
 	ExecInteractive(ctx context.Context, command string, opts *api.ExecOptions, rows, cols uint16, stdin io.Reader, stdout io.Writer, resizeCh <-chan [2]uint16) (int, error)
 }
 
+type allowlistPolicyVM interface {
+	AllowlistEnforced() bool
+}
+
 type execInputChunk struct {
 	Data []byte
 	EOF  bool
@@ -1216,11 +1220,17 @@ func (h *Handler) handleAllowListAdd(ctx context.Context, req *Request) *Respons
 		}
 	}
 
+	enforced := true
+	if ap, ok := vm.(allowlistPolicyVM); ok {
+		enforced = ap.AllowlistEnforced()
+	}
+
 	return &Response{
 		JSONRPC: "2.0",
 		Result: map[string]interface{}{
-			"added":         added,
-			"allowed_hosts": allowedHosts,
+			"added":              added,
+			"allowed_hosts":      allowedHosts,
+			"allowlist_enforced": enforced,
 		},
 		ID: req.ID,
 	}
@@ -1271,11 +1281,17 @@ func (h *Handler) handleAllowListDelete(ctx context.Context, req *Request) *Resp
 		}
 	}
 
+	enforced := true
+	if ap, ok := vm.(allowlistPolicyVM); ok {
+		enforced = ap.AllowlistEnforced()
+	}
+
 	return &Response{
 		JSONRPC: "2.0",
 		Result: map[string]interface{}{
-			"removed":       removed,
-			"allowed_hosts": allowedHosts,
+			"removed":            removed,
+			"allowed_hosts":      allowedHosts,
+			"allowlist_enforced": enforced,
 		},
 		ID: req.ID,
 	}

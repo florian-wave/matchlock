@@ -121,6 +121,7 @@ func init() {
 	runCmd.Flags().Int("mtu", api.DefaultNetworkMTU, "Network MTU for guest interface")
 	runCmd.Flags().Bool("no-network", false, "Create sandbox with no network interfaces")
 	runCmd.Flags().Bool("network-intercept", false, "Force network interception proxy/stack even when allow-list and secrets are empty")
+	runCmd.Flags().Bool("default-deny", false, "Deny all outbound hosts not explicitly listed in --allow-host, even when --allow-host is empty")
 	runCmd.Flags().StringArrayP("publish", "p", nil, "Publish a host port to a sandbox port ([LOCAL_PORT:]REMOTE_PORT)")
 	runCmd.Flags().StringSlice("address", []string{"127.0.0.1"}, "Address to bind published ports on the host (can be repeated)")
 	runCmd.Flags().Float64("cpus", float64(api.DefaultCPUs), "Number of CPUs (supports fractional values, e.g. 0.5)")
@@ -155,6 +156,7 @@ func init() {
 	viper.BindPFlag("run.mtu", runCmd.Flags().Lookup("mtu"))
 	viper.BindPFlag("run.no-network", runCmd.Flags().Lookup("no-network"))
 	viper.BindPFlag("run.network-intercept", runCmd.Flags().Lookup("network-intercept"))
+	viper.BindPFlag("run.default-deny", runCmd.Flags().Lookup("default-deny"))
 	viper.BindPFlag("run.publish", runCmd.Flags().Lookup("publish"))
 	viper.BindPFlag("run.address", runCmd.Flags().Lookup("address"))
 	viper.BindPFlag("run.cpus", runCmd.Flags().Lookup("cpus"))
@@ -227,6 +229,7 @@ func runRun(cmd *cobra.Command, args []string) error {
 	networkMTU, _ := cmd.Flags().GetInt("mtu")
 	noNetwork, _ := cmd.Flags().GetBool("no-network")
 	networkIntercept, _ := cmd.Flags().GetBool("network-intercept")
+	defaultDeny, _ := cmd.Flags().GetBool("default-deny")
 	publishSpecs, _ := cmd.Flags().GetStringArray("publish")
 	addresses, _ := cmd.Flags().GetStringSlice("address")
 
@@ -250,6 +253,9 @@ func runRun(cmd *cobra.Command, args []string) error {
 		}
 		if networkIntercept {
 			return fmt.Errorf("--no-network cannot be combined with --network-intercept")
+		}
+		if defaultDeny {
+			return fmt.Errorf("--no-network cannot be combined with --default-deny")
 		}
 	}
 
@@ -388,6 +394,7 @@ func runRun(cmd *cobra.Command, args []string) error {
 			AllowedHosts:    allowHosts,
 			AddHosts:        addHosts,
 			BlockPrivateIPs: true,
+			DefaultDeny:     defaultDeny,
 			NoNetwork:       noNetwork,
 			Intercept:       networkIntercept,
 			Secrets:         parsedSecrets,
